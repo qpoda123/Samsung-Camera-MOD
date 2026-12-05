@@ -137,21 +137,19 @@ public class Hook implements IXposedHookLoadPackage {
                     p.args[1] = map;
                 }
             });
-            // The top row has a self-check that throws s4.b (no selected button, or
-            // values not ascending) and takes the app down. Log it and carry on.
-            XC_MethodHook keepAlive = new XC_MethodHook() {
+            // A top row tap also records a usage statistic, which throws for the
+            // borrowed button ("Not supported commandId"). Skip it for that button.
+            Class<?> lensPresenter = XposedHelpers.findClass(
+                    PKG + "layer.keyscreen.zoom.lenslist.ZoomLensListPresenter", cl);
+            XposedBridge.hookAllMethods(lensPresenter, "onSALogLensTypeRequested", new XC_MethodHook() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam p) {
-                    Throwable t = p.getThrowable();
-                    if (t == null || !"s4.b".equals(t.getClass().getName())) return;
-                    XposedBridge.log("ZoomProbe: suppressed zoom list error: " + t.getMessage());
-                    p.setResult(null);
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    String s = spare;
+                    if (s != null && p.args[0] != null && s.equals(((Enum<?>) p.args[0]).name())) {
+                        p.setResult(null);
+                    }
                 }
-            };
-            Class<?> lensList = XposedHelpers.findClass(
-                    PKG + "layer.keyscreen.zoom.lenslist.ZoomLensListView", cl);
-            XposedBridge.hookAllMethods(lensList, "validateZoomLensDataList", keepAlive);
-            XposedBridge.hookAllMethods(lensList, "setButtonSelectionStatus", keepAlive);
+            });
             XposedBridge.log("ZoomProbe: hooked");
         } catch (Throwable t) {
             XposedBridge.log(t);
