@@ -1,5 +1,11 @@
 package dev.qp.zoom;
 
+import android.util.Range;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -11,71 +17,87 @@ public class Hook implements IXposedHookLoadPackage {
     static final float FACTOR = 2f;      // 100x -> 200x
     static final float ONLY_ABOVE = 9f;  // leave small limits (e.g. front camera) alone
 
+    private static final String PKG = "com.sec.android.app.camera.";
+    private static final String PREFIX = "BACK_CAMERA_ZOOM_SHORTCUT_";
+    // Existing buttons that can be borrowed for the new maximum.
+    private static final String[] SPARES = {"X50", "X8", "X6", "X4", "X12"};
+
+    private static volatile String spare;   // borrowed button, or null
+    private static volatile int spareValue; // new maximum, 1000 = 1x
+    private static volatile int stockValue; // original maximum
+
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!"com.sec.android.app.camera".equals(lp.packageName)) return;
         XposedBridge.log("ZoomProbe: loaded");
+        ClassLoader cl = lp.classLoader;
         try {
-            XposedHelpers.findAndHookMethod(
-                    "com.sec.android.app.camera.engine.request.CapabilityImpl", lp.classLoader,
+            XposedHelpers.findAndHookMethod(PKG + "engine.request.CapabilityImpl", cl,
                     "getScalerAvailableMaxDigitalZoom", int.class, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     Object r = p.getResult(); // null if the method threw
-                    if (!(r instanceof Float)) return;
-                    float old = (Float) r;
-                    if (old > ONLY_ABOVE) p.setResult(old * FACTOR);
-                    XposedBridge.log("ZoomProbe: type " + p.args[0] + " max " + old + " -> " + p.getResult());
+                    if (r instanceof Float && (Float) r > ONLY_ABOVE) p.setResult((Float) r * FACTOR);
                 }
             });
-            XposedBridge.log("ZoomProbe: hooked");
 
-            // Buttons exist only for fixed maximums (up to 100x). Without this,
-            // a 200x maximum matches none and the zoom bar is built incompletely.
-            XposedHelpers.findAndHookMethod(
-                    "com.sec.android.app.camera.layer.keyscreen.zoom.ZoomPresenter", lp.classLoader,
-                    "addMaximumZoomLevelShortcuts", java.util.List.class, int.class, new XC_MethodHook() {
+            // The app has buttons only for fixed maximums. Build the stock set,
+            // then add one borrowed button for the new maximum.
+            XposedHelpers.findAndHookMethod(PKG + "layer.keyscreen.zoom.ZoomPresenter", cl,
+                    "addMaximumZoomLevelShortcuts", List.class, int.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
-                    if ((Integer) p.args[1] > 100000) p.args[1] = 100000;
+                    spare = null;
+                    int max = (Integer) p.args[1];
+                    if (max <= ONLY_ABOVE * FACTOR * 1000) return; // was not raised
+                    spareValue = max;
+                    stockValue = Math.round(max / FACTOR);
+                    p.args[1] = stockValue;
                 }
-            });
-            XposedBridge.log("ZoomProbe: shortcuts hooked");
 
-            // There is no X200 button, so give the X100 one the value 200x.
-            // n4.g0.d(CommandId) supplies button values (obfuscated: 14.1.01.17 only).
-            XposedHelpers.findAndHookMethod("n4.g0", lp.classLoader, "d",
-                    "com.sec.android.app.camera.interfaces.CommandId", new XC_MethodHook() {
+                @SuppressWarnings({"unchecked", "rawtypes"})
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
-                    if (p.args[0] != null
-                            && "BACK_CAMERA_ZOOM_SHORTCUT_X100".equals(((Enum<?>) p.args[0]).name())
-                            && Integer.valueOf(100000).equals(p.getResult())) {
-                        p.setResult(Math.round(100000 * FACTOR));
+                    if (spareValue <= 0 || (Integer) p.args[1] != stockValue) return;
+                    List<Object> buttons = (List<Object>) p.args[0];
+                    Class<? extends Enum> ids = (Class<? extends Enum>)
+                            XposedHelpers.findClass(PKG + "interfaces.CommandId", cl);
+                    for (String s : SPARES) {
+                        Object id = Enum.valueOf(ids, PREFIX + s);
+                        if (!buttons.contains(id)) {
+                            spare = PREFIX + s;
+                            buttons.add(id); // the app sorts the list by value afterwards
+                            XposedBridge.log("ZoomProbe: " + s + " -> " + spareValue);
+                            break;
+                        }
                     }
                 }
             });
 
-            // The bar looks up tick counts by (previous, next) value; add the new ends.
-            XposedHelpers.findAndHookMethod(
-                    "com.sec.android.app.camera.layer.keyscreen.zoom.widget.ZoomTickSlider",
-                    lp.classLoader, "initializeView", java.util.List.class, java.util.Map.class,
+            // n4.g0.d(CommandId) supplies button values (obfuscated: 14.1.01.17 only).
+            XposedHelpers.findAndHookMethod("n4.g0", cl, "d", PKG + "interfaces.CommandId",
                     new XC_MethodHook() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
-                    java.util.Map<?, ?> old = (java.util.Map<?, ?>) p.args[1];
-                    java.util.Map<Object, Object> map = new java.util.HashMap<>(old);
-                    for (java.util.Map.Entry<?, ?> e : old.entrySet()) {
-                        android.util.Range<?> r = (android.util.Range<?>) e.getKey();
-                        if (Integer.valueOf(100000).equals(r.getUpper())) {
-                            map.put(new android.util.Range<Integer>(
-                                    (Integer) r.getLower(), Math.round(100000 * FACTOR)), e.getValue());
-                        }
+                protected void afterHookedMethod(MethodHookParam p) {
+                    String s = spare;
+                    if (s != null && p.args[0] != null && s.equals(((Enum<?>) p.args[0]).name())) {
+                        p.setResult(spareValue);
                     }
+                }
+            });
+
+            // The bar needs a tick count for the segment from the old to the new maximum.
+            XposedHelpers.findAndHookMethod(PKG + "layer.keyscreen.zoom.widget.ZoomTickSlider", cl,
+                    "initializeView", List.class, Map.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (spare == null) return;
+                    Map<Object, Object> map = new HashMap<>((Map<?, ?>) p.args[1]);
+                    map.put(new Range<Integer>(stockValue, spareValue), 10);
                     p.args[1] = map;
                 }
             });
-            XposedBridge.log("ZoomProbe: 200x button hooked");
+            XposedBridge.log("ZoomProbe: hooked");
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
