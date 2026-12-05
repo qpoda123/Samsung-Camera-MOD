@@ -29,6 +29,18 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             });
             XposedBridge.log("ZoomProbe: hooked");
+
+            // Buttons exist only for fixed maximums (up to 100x). Without this,
+            // a 200x maximum matches none and the zoom bar is built incompletely.
+            XposedHelpers.findAndHookMethod(
+                    "com.sec.android.app.camera.layer.keyscreen.zoom.ZoomPresenter", lp.classLoader,
+                    "addMaximumZoomLevelShortcuts", java.util.List.class, int.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if ((Integer) p.args[1] > 100000) p.args[1] = 100000;
+                }
+            });
+            XposedBridge.log("ZoomProbe: shortcuts hooked");
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
