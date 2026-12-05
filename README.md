@@ -1,15 +1,24 @@
-# Samsung Camera zoom mod (experimental, untested)
+# Samsung Camera zoom mod (experimental)
+
+LSPosed module that raises the digital zoom limit of Samsung Camera.
+
+**Only for Camera 14.1.01.17** (developed on a Galaxy S23 Ultra, One UI 6.1). It hooks internal,
+partly obfuscated names, so other versions may not work or may crash. Zoom beyond the stock limit
+is crop and upscaling: bigger, not more detailed.
+
+## Use
+1. Install, enable in LSPosed with scope Camera (com.sec.android.app.camera).
+2. Open "Samsung Camera Zoom" to pick the limits and buttons.
+3. Force stop Camera after any change.
+
+## Settings
+- Limit multiplier, separately for limits of 100x or more and for lower ones
+- Extra zoom button in the top and bottom rows
+- Debug logging (`ZoomMod` lines in the LSPosed log)
 
 ## Build
-- PC: Android SDK 35 + JDK 17 + Gradle 8.11.1, then `gradle :app:assembleDebug`
-- Or push this folder (including .github) to a GitHub repo and download the `apk` artifact from Actions.
-
-## Use (Camera 14.1.01.17)
-1. Install, enable in LSPosed, scope: Camera (com.sec.android.app.camera).
-2. Force stop Camera, reopen, zoom to max, take a photo.
-3. Check the LSPosed log for `ZoomProbe` lines.
-
-FACTOR in Hook.java sets the multiplier.
+GitHub Actions builds the `apk` artifact on push. Locally: JDK 17, Android SDK 35, Gradle 8.11.1,
+`gradle :app:assembleDebug`.
 
 ## Undo
-Disable the module and force stop Camera.
+Disable the module and force stop Camera. Use at your own risk.

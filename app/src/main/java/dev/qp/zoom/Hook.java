@@ -6,20 +6,28 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /** For Samsung Camera 14.1.01.17. */
 public class Hook implements IXposedHookLoadPackage {
-    static final float FACTOR = 2f;      // 100x -> 200x
     static final float ONLY_ABOVE = 9f;  // leave small limits (e.g. front camera) alone
 
     private static final String PKG = "com.sec.android.app.camera.";
     private static final String PREFIX = "BACK_CAMERA_ZOOM_SHORTCUT_";
+    // Settings, read once when Camera starts.
+    private static float factorHigh = 2f, factorLow = 2f;
+    private static boolean topButton = true, bottomButton = true, debug;
+
+    // Raised maximum -> stock maximum (1000 = 1x), filled as limits are read.
+    private static final Map<Integer, Integer> RAISED = new ConcurrentHashMap<>();
+
     private static volatile String spare;   // borrowed button, or null
     private static volatile int spareValue; // new maximum, 1000 = 1x
     private static volatile int stockValue; // original maximum
@@ -33,20 +41,35 @@ public class Hook implements IXposedHookLoadPackage {
 
     /** Picks the borrowed button for a raised maximum; returns false if not raised. */
     private static boolean prepare(int max) {
-        if (max <= ONLY_ABOVE * FACTOR * 1000) {
+        Integer stock = RAISED.get(max);
+        if (stock == null) {
             spare = null;
             return false;
         }
         spareValue = max;
-        stockValue = Math.round(max / FACTOR);
+        stockValue = stock;
         spare = PREFIX + (stockValue == 8000 ? "X6" : "X8"); // unused in the stock set
         return true;
+    }
+
+    private static void log(String message) {
+        if (debug) XposedBridge.log("ZoomMod: " + message);
+    }
+
+    private static void loadSettings() {
+        XSharedPreferences p = new XSharedPreferences("dev.qp.zoom", SettingsActivity.PREFS);
+        factorHigh = p.getFloat("factorHigh", factorHigh);
+        factorLow = p.getFloat("factorLow", factorLow);
+        topButton = p.getBoolean("topButton", topButton);
+        bottomButton = p.getBoolean("bottomButton", bottomButton);
+        debug = p.getBoolean("debug", false);
     }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!"com.sec.android.app.camera".equals(lp.packageName)) return;
-        XposedBridge.log("ZoomProbe: loaded");
+        loadSettings();
+        log("loaded, factors " + factorHigh + " / " + factorLow);
         ClassLoader cl = lp.classLoader;
         try {
             XposedHelpers.findAndHookMethod(PKG + "engine.request.CapabilityImpl", cl,
@@ -54,7 +77,12 @@ public class Hook implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     Object r = p.getResult(); // null if the method threw
-                    if (r instanceof Float && (Float) r > ONLY_ABOVE) p.setResult((Float) r * FACTOR);
+                    if (!(r instanceof Float) || (Float) r <= ONLY_ABOVE) return;
+                    float stock = (Float) r;
+                    float factor = stock >= 100f ? factorHigh : factorLow;
+                    if (factor <= 1f) return;
+                    p.setResult(stock * factor);
+                    RAISED.put(Math.round(stock * factor * 1000), Math.round(stock * 1000));
                 }
             });
 
@@ -70,7 +98,7 @@ public class Hook implements IXposedHookLoadPackage {
                 @SuppressWarnings("unchecked")
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
-                    if (spare == null || (Integer) p.args[1] != stockValue) return;
+                    if (!bottomButton || spare == null || (Integer) p.args[1] != stockValue) return;
                     List<Object> buttons = (List<Object>) p.args[0];
                     Object id = commandId(cl, spare);
                     if (!buttons.contains(id)) buttons.add(id); // sorted by value afterwards
@@ -84,7 +112,7 @@ public class Hook implements IXposedHookLoadPackage {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     List<Object> list = (List<Object>) p.args[3];
-                    if (list == null || list.isEmpty() || !String.valueOf(p.args[1]).contains("LENS")) return;
+                    if (!topButton || list == null || list.isEmpty() || !String.valueOf(p.args[1]).contains("LENS")) return;
                     Object engine = XposedHelpers.getObjectField(p.thisObject, "mEngine");
                     if (!prepare((Integer) XposedHelpers.callMethod(engine, "getMaxZoomLevel"))) return;
                     Object id = commandId(cl, spare);
@@ -95,7 +123,7 @@ public class Hook implements IXposedHookLoadPackage {
                     copy.add(XposedHelpers.newInstance(XposedHelpers.findClass(
                             PKG + "layer.keyscreen.zoom.data.ZoomLensData", cl), id, spareValue));
                     p.args[3] = copy;
-                    XposedBridge.log("ZoomProbe: top row + " + spareValue);
+                    log("top row + " + spareValue);
                 }
             });
 
@@ -149,7 +177,7 @@ public class Hook implements IXposedHookLoadPackage {
                     }
                 }
             });
-            XposedBridge.log("ZoomProbe: hooked");
+            log("hooked");
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
