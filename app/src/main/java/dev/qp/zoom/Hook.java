@@ -2,7 +2,6 @@ package dev.qp.zoom;
 
 import android.util.Range;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,28 +19,12 @@ public class Hook implements IXposedHookLoadPackage {
 
     private static final String PKG = "com.sec.android.app.camera.";
     private static final String PREFIX = "BACK_CAMERA_ZOOM_SHORTCUT_";
+    // Existing buttons that can be borrowed for the new maximum.
+    private static final String[] SPARES = {"X50", "X8", "X6", "X4", "X12"};
+
     private static volatile String spare;   // borrowed button, or null
     private static volatile int spareValue; // new maximum, 1000 = 1x
     private static volatile int stockValue; // original maximum
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object commandId(ClassLoader cl, String name) {
-        Class<? extends Enum> ids = (Class<? extends Enum>)
-                XposedHelpers.findClass(PKG + "interfaces.CommandId", cl);
-        return Enum.valueOf(ids, name);
-    }
-
-    /** Picks the borrowed button for a raised maximum; returns false if not raised. */
-    private static boolean prepare(int max) {
-        if (max <= ONLY_ABOVE * FACTOR * 1000) {
-            spare = null;
-            return false;
-        }
-        spareValue = max;
-        stockValue = Math.round(max / FACTOR);
-        spare = PREFIX + (stockValue == 8000 ? "X6" : "X8"); // unused in the stock set
-        return true;
-    }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
@@ -64,49 +47,30 @@ public class Hook implements IXposedHookLoadPackage {
                     "addMaximumZoomLevelShortcuts", List.class, int.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
-                    if (prepare((Integer) p.args[1])) p.args[1] = stockValue;
+                    spare = null;
+                    int max = (Integer) p.args[1];
+                    if (max <= ONLY_ABOVE * FACTOR * 1000) return; // was not raised
+                    spareValue = max;
+                    stockValue = Math.round(max / FACTOR);
+                    p.args[1] = stockValue;
                 }
 
-                @SuppressWarnings("unchecked")
+                @SuppressWarnings({"unchecked", "rawtypes"})
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
-                    if (spare == null || (Integer) p.args[1] != stockValue) return;
+                    if (spareValue <= 0 || (Integer) p.args[1] != stockValue) return;
                     List<Object> buttons = (List<Object>) p.args[0];
-                    Object id = commandId(cl, spare);
-                    if (!buttons.contains(id)) buttons.add(id); // sorted by value afterwards
-                }
-            });
-
-            // Top row: built per shooting mode, so append to the list it is given.
-            Class<?> presenter = XposedHelpers.findClass(PKG + "layer.keyscreen.zoom.ZoomPresenter", cl);
-            XposedBridge.hookAllMethods(presenter, "onRefreshPropertyRequested", new XC_MethodHook() {
-                @SuppressWarnings("unchecked")
-                @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
-                    List<Object> list = (List<Object>) p.args[3];
-                    if (list == null || list.isEmpty() || !String.valueOf(p.args[1]).contains("LENS")) return;
-                    Object engine = XposedHelpers.getObjectField(p.thisObject, "mEngine");
-                    if (!prepare((Integer) XposedHelpers.callMethod(engine, "getMaxZoomLevel"))) return;
-                    Object id = commandId(cl, spare);
-                    for (Object item : list) {
-                        if (id.equals(XposedHelpers.callMethod(item, "getCommandId"))) return;
+                    Class<? extends Enum> ids = (Class<? extends Enum>)
+                            XposedHelpers.findClass(PKG + "interfaces.CommandId", cl);
+                    for (String s : SPARES) {
+                        Object id = Enum.valueOf(ids, PREFIX + s);
+                        if (!buttons.contains(id)) {
+                            spare = PREFIX + s;
+                            buttons.add(id); // the app sorts the list by value afterwards
+                            XposedBridge.log("ZoomProbe: " + s + " -> " + spareValue);
+                            break;
+                        }
                     }
-                    List<Object> copy = new ArrayList<>(list);
-                    copy.add(XposedHelpers.newInstance(XposedHelpers.findClass(
-                            PKG + "layer.keyscreen.zoom.data.ZoomLensData", cl), id, spareValue));
-                    p.args[3] = copy;
-                    XposedBridge.log("ZoomProbe: top row + " + spareValue);
-                }
-            });
-
-            // Handle taps on the borrowed button ourselves: just zoom to its value.
-            XposedBridge.hookAllMethods(presenter, "onZoomButtonClick", new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
-                    String s = spare;
-                    if (s == null || !s.equals(((Enum<?>) p.args[0]).name())) return;
-                    XposedHelpers.callMethod(p.thisObject, "onStartZoomTransitionRequested", spareValue);
-                    p.setResult(true);
                 }
             });
 
