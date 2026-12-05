@@ -105,9 +105,8 @@ public class Hook implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam p) {
                     String s = spare;
                     if (s == null || !s.equals(((Enum<?>) p.args[0]).name())) return;
-                    // Same path as dragging the slider (stores and applies the value),
-                    // then refresh the zoom text and the highlighted buttons.
-                    XposedHelpers.callMethod(p.thisObject, "onScrollChanged", spareValue);
+                    // Animated zoom, then refresh the zoom text and the highlighted buttons.
+                    XposedHelpers.callMethod(p.thisObject, "onStartZoomTransitionRequested", spareValue);
                     Object view = XposedHelpers.getObjectField(p.thisObject, "mView");
                     XposedHelpers.callMethod(view, "updateZoomValue", spareValue);
                     p.setResult(true);
