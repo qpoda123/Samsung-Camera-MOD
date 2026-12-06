@@ -1,5 +1,7 @@
 package dev.qp.zoom;
 
+import android.graphics.Rect;
+import android.util.Log;
 import android.util.Range;
 
 import java.util.ArrayList;
@@ -24,6 +26,10 @@ public class Hook implements IXposedHookLoadPackage {
     // Settings, read once when Camera starts.
     private static float factorHigh = 2f, factorLow = 2f;
     private static boolean topButton = true, bottomButton = true, debug;
+    private static boolean srFix;
+    private static int upscaler = Upscaler.BICUBIC, sharpening = 1;
+    private static final float[] SHARPEN = {0f, 0.5f, 1f, 1.8f};
+    private static final float SR_MAX = 100f; // highest zoom super-resolution handles here
 
     // Raised maximum -> stock maximum (1000 = 1x), filled as limits are read.
     private static final Map<Integer, Integer> RAISED = new ConcurrentHashMap<>();
@@ -63,6 +69,9 @@ public class Hook implements IXposedHookLoadPackage {
         topButton = p.getBoolean("topButton", topButton);
         bottomButton = p.getBoolean("bottomButton", bottomButton);
         debug = p.getBoolean("debug", false);
+        srFix = p.getBoolean("srFix", false);
+        upscaler = p.getInt("upscaler", upscaler);
+        sharpening = Math.max(0, Math.min(SHARPEN.length - 1, p.getInt("sharpening", sharpening)));
     }
 
     @Override
@@ -181,5 +190,112 @@ public class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
+        if (srFix) {
+            try {
+                hookSuperResolution(cl);
+                report("super-resolution fix on");
+            } catch (Throwable t) {
+                XposedBridge.log(t);
+            }
+        }
+    }
+
+    /** Written to logcat as well as the LSPosed log. */
+    private static void report(String message) {
+        Log.i("ZoomMod", message);
+        XposedBridge.log("ZoomMod: " + message);
+    }
+
+    /** How far beyond SR_MAX the current shot of this node is; 1 if not beyond. */
+    private static float beyond(Object node) {
+        Object f = XposedHelpers.getAdditionalInstanceField(node, "zoomModFactor");
+        return f == null ? 1f : (Float) f;
+    }
+
+    private static Rect widen(Rect r, float f) {
+        int w = Math.round(r.width() * f), h = Math.round(r.height() * f);
+        int left = Math.max(0, r.centerX() - w / 2), top = Math.max(0, r.centerY() - h / 2);
+        return new Rect(left, top, left + w, top + h);
+    }
+
+    // Super-resolution fails on the tiny crop of shots above 100x. Run it as a 100x shot,
+    // then crop and upscale its output to the chosen zoom before it is encoded.
+    private static void hookSuperResolution(ClassLoader cl) {
+        String name = "com.samsung.android.camera.core2.node.superResolutionRaw.arcsoft.v2.ArcSRRawNode";
+        Class<?> node = XposedHelpers.findClass(name, cl);
+
+        // Zoom ratio and crop region described to the library, rebuilt for every frame.
+        XposedBridge.hookAllMethods(node, "buildExtraCaptureInfo", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam p) {
+                XposedHelpers.setAdditionalInstanceField(p.thisObject, "zoomModFactor", 1f);
+                Object info = XposedHelpers.getObjectField(p.thisObject, "mSrRawExtraCaptureInfo");
+                float zoom = XposedHelpers.getFloatField(info, "zoomRatio");
+                if (zoom <= SR_MAX + 0.5f) return;
+                float f = zoom / SR_MAX;
+                XposedHelpers.setFloatField(info, "zoomRatio", SR_MAX);
+                Rect crop = (Rect) XposedHelpers.getObjectField(info, "cropRegion");
+                if (crop != null) XposedHelpers.setObjectField(info, "cropRegion", widen(crop, f));
+                XposedHelpers.setAdditionalInstanceField(p.thisObject, "zoomModFactor", f);
+            }
+        });
+
+        // The crop rectangle sent separately to the native library.
+        XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                "com.samsung.android.camera.core2.node.Node", cl), "nativeCall", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                if (!node.isInstance(p.thisObject)) return;
+                float f = beyond(p.thisObject);
+                if (f <= 1f || p.args[0] != XposedHelpers.getStaticObjectField(node, "NATIVE_COMMAND_SET_CROP_INFO")) return;
+                Object[] values = ((Object[]) p.args[1]).clone();
+                for (int i = 0; i < values.length; i++) {
+                    if (!(values[i] instanceof Rect)) continue;
+                    Rect r = (Rect) values[i];
+                    if (r.left <= 0 && r.top <= 0) continue; // the full base picture
+                    values[i] = widen(r, f);
+                    report("crop " + r + " -> " + values[i]);
+                }
+                p.args[1] = values;
+            }
+        });
+
+        XposedBridge.hookAllMethods(node, "makeSuperResolution", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam p) {
+                float f = beyond(p.thisObject);
+                Object buffer = p.getResult();
+                if (f <= 1f || buffer == null) return;
+                try {
+                    upscale(buffer, f);
+                } catch (Throwable t) { // includes running out of memory
+                    report("upscale failed, photo left at 100x: " + t);
+                }
+            }
+        });
+    }
+
+    private static void upscale(Object buffer, float f) {
+        long start = System.currentTimeMillis();
+        Object info = XposedHelpers.callMethod(buffer, "g");
+        android.util.Size size = (android.util.Size) XposedHelpers.callMethod(info, "p");
+        Object strides = XposedHelpers.callMethod(info, "r");
+        int w = size.getWidth(), h = size.getHeight();
+        int stride = (Integer) XposedHelpers.callMethod(strides, "getRowStride");
+        int slice = (Integer) XposedHelpers.callMethod(strides, "getHeightSlice");
+        int capacity = (Integer) XposedHelpers.callMethod(buffer, "capacity");
+        if (stride < w || slice < h || capacity < (long) stride * slice * 3 / 2) {
+            report("unexpected picture layout " + w + "x" + h + " " + stride + "/" + slice + " " + capacity);
+            return;
+        }
+        int position = (Integer) XposedHelpers.callMethod(buffer, "position");
+        byte[] data = new byte[capacity];
+        XposedHelpers.callMethod(buffer, "rewind");
+        XposedHelpers.callMethod(buffer, "get", (Object) data);
+        byte[] result = Upscaler.zoom(data, w, h, stride, slice, f, upscaler, SHARPEN[sharpening]);
+        XposedHelpers.callMethod(buffer, "rewind");
+        XposedHelpers.callMethod(buffer, "put", (Object) result);
+        XposedHelpers.callMethod(buffer, "position", position);
+        report("upscaled " + w + "x" + h + " by " + f + " in " + (System.currentTimeMillis() - start) + " ms");
     }
 }

@@ -15,6 +15,10 @@ is crop and upscaling: bigger, not more detailed.
 - Limit multiplier, separately for limits of 100x or more and for lower ones
 - Extra zoom button in the top and bottom rows
 - Debug logging (`ZoomMod` lines in the LSPosed log)
+- Super-resolution fix, off by default: Samsung's (ArcSoft) super-resolution fails above 100x, so the
+  shot is processed as 100x and its centre is then upscaled to the chosen zoom. Saved photos only
+  (not preview or video). Upscaling method and extra sharpening are the module's own processing,
+  not Samsung settings, and add no detail beyond 100x.
 
 ## Build
 GitHub Actions builds the `apk` artifact on push. Locally: JDK 17, Android SDK 35, Gradle 8.11.1,

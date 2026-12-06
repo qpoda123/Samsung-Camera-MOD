@@ -46,6 +46,10 @@ public class SettingsActivity extends Activity {
         factor("Lower limits (Video and others)", "factorLow");
         toggle("Extra button in the top row", "topButton", true);
         toggle("Extra button in the bottom row", "bottomButton", true);
+        text("Photos above 100x (experimental, can break photos)");
+        toggle("Super-resolution up to 100x, then upscale", "srFix", false);
+        choice("Upscaling method", "upscaler", 1, "Bilinear (soft)", "Bicubic", "Lanczos (crisp)");
+        choice("Extra sharpening", "sharpening", 1, "Off", "Low", "Medium", "High");
         toggle("Debug logging", "debug", false);
     }
 
@@ -69,6 +73,25 @@ public class SettingsActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 prefs.edit().putFloat(key, FACTORS[pos]).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        root.addView(spinner);
+    }
+
+    private void choice(String title, String key, int def, String... labels) {
+        text(title);
+        Spinner spinner = new Spinner(this);
+        spinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+        spinner.setSelection(prefs.getInt(key, def));
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt(key, pos).apply();
             }
 
             @Override
