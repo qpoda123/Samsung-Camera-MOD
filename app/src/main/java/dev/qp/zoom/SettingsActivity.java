@@ -5,7 +5,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.widget.AdapterView;
+import android.widget.EditText;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -50,6 +53,29 @@ public class SettingsActivity extends Activity {
         toggle("Super-resolution up to 100x, then upscale", "srFix", false);
         choice("Upscaling method", "upscaler", 1, "Bilinear (soft)", "Bicubic", "Lanczos (crisp)");
         choice("Extra sharpening", "sharpening", 1, "Off", "Low", "Medium", "High");
+        text("Experimental: change camera settings (one per line, key=value). Empty means stock.\n"
+                + "Example: samsung.android.control.adaptivePixelMode=1\n"
+                + "Applies to every camera setting that uses that key, so a wrong value can break photos. "
+                + "Remove the line to undo.");
+        EditText box = new EditText(this);
+        box.setText(prefs.getString("overrides", ""));
+        box.setMinLines(3);
+        box.setHint("samsung.android.control.adaptivePixelMode=1");
+        box.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                prefs.edit().putString("overrides", s.toString()).apply();
+            }
+        });
+        root.addView(box);
         toggle("Debug logging", "debug", false);
     }
 

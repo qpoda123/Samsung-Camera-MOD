@@ -20,6 +20,10 @@ is crop and upscaling: bigger, not more detailed.
   (not preview or video). Upscaling method and extra sharpening are the module's own processing,
   not Samsung settings, and add no detail beyond 100x.
 
+- Camera setting overrides (experimental, empty by default): lines of `key=value` for camera request
+  keys such as `samsung.android.control.adaptivePixelMode=1`. Changes are logged under `ZoomMod`.
+  Which values do anything useful is untested.
+
 ## Build
 GitHub Actions builds the `apk` artifact on push. Locally: JDK 17, Android SDK 35, Gradle 8.11.1,
 `gradle :app:assembleDebug`.

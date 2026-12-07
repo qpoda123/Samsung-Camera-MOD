@@ -27,6 +27,8 @@ public class Hook implements IXposedHookLoadPackage {
     private static float factorHigh = 2f, factorLow = 2f;
     private static boolean topButton = true, bottomButton = true, debug;
     private static boolean srFix;
+    // Experimental: camera request key -> value, from the "overrides" setting.
+    private static final Map<String, String> OVERRIDES = new HashMap<>();
     private static int upscaler = Upscaler.BICUBIC, sharpening = 1;
     private static final float[] SHARPEN = {0f, 0.5f, 1f, 1.8f};
     private static final float SR_MAX = 100f; // highest zoom super-resolution handles here
@@ -70,6 +72,13 @@ public class Hook implements IXposedHookLoadPackage {
         bottomButton = p.getBoolean("bottomButton", bottomButton);
         debug = p.getBoolean("debug", false);
         srFix = p.getBoolean("srFix", false);
+        OVERRIDES.clear();
+        for (String line : p.getString("overrides", "").split("\\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0 && !line.trim().startsWith("#")) {
+                OVERRIDES.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+            }
+        }
         upscaler = p.getInt("upscaler", upscaler);
         sharpening = Math.max(0, Math.min(SHARPEN.length - 1, p.getInt("sharpening", sharpening)));
     }
@@ -190,6 +199,14 @@ public class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
+        if (!OVERRIDES.isEmpty()) {
+            try {
+                hookOverrides(cl);
+                report("overrides: " + OVERRIDES);
+            } catch (Throwable t) {
+                XposedBridge.log(t);
+            }
+        }
         if (srFix) {
             try {
                 hookSuperResolution(cl);
@@ -197,6 +214,51 @@ public class Hook implements IXposedHookLoadPackage {
             } catch (Throwable t) {
                 XposedBridge.log(t);
             }
+        }
+    }
+
+    /** Replaces the value of chosen camera request keys, keeping the type the app used. */
+    private static Object convert(String text, Object original) {
+        try {
+            if (original instanceof Integer) return Integer.valueOf(text);
+            if (original instanceof Float) return Float.valueOf(text);
+            if (original instanceof Boolean) return Boolean.valueOf(text);
+            if (original instanceof Byte) return Byte.valueOf(text);
+            if (original instanceof Long) return Long.valueOf(text);
+            if (original instanceof String) return text;
+        } catch (NumberFormatException ignored) {
+        }
+        return original;
+    }
+
+    private static void hookOverrides(ClassLoader cl) {
+        XC_MethodHook hook = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.args.length != 2 || p.args[0] == null || p.args[1] == null) return;
+                String name;
+                try {
+                    name = (String) XposedHelpers.callMethod(p.args[0], "getName");
+                } catch (Throwable t) {
+                    return;
+                }
+                String wanted = OVERRIDES.get(name);
+                if (wanted == null) return;
+                Object value = convert(wanted, p.args[1]);
+                if (!value.equals(p.args[1])) {
+                    report(name + ": " + p.args[1] + " -> " + value);
+                    p.args[1] = value;
+                }
+            }
+        };
+        XposedHelpers.findAndHookMethod(PKG + "engine.request.MakerPublicSettings", cl, "set",
+                "android.hardware.camera2.CaptureRequest$Key", Object.class, hook);
+        // Session keys go through the framework's maker interface instead.
+        try {
+            XposedHelpers.findAndHookMethod("com.samsung.android.camera.core2.MakerInterface", cl, "Z",
+                    "android.hardware.camera2.CaptureRequest$Key", Object.class, hook);
+        } catch (Throwable t) {
+            report("session key hook not available: " + t);
         }
     }
 
