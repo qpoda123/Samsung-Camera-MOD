@@ -137,6 +137,7 @@ public class SettingsActivity extends Activity {
         button.setOnClickListener(v -> {
             if (!LogCollector.isRunning()) {
                 button.setEnabled(false);
+                status.setText("Asking for root... tap Allow if your root manager asks.");
                 new Thread(() -> {
                     String error = LogCollector.start();
                     ui.post(() -> {

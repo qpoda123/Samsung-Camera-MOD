@@ -46,53 +46,85 @@ final class LogCollector {
         return running;
     }
 
-    static synchronized int keptLines() {
-        return lines.size();
+    static int keptLines() {
+        synchronized (LogCollector.class) {
+            return lines.size();
+        }
     }
 
-    /** Returns null on success, else a message. */
-    static synchronized String start() {
+    private static volatile boolean starting;
+
+    /** Returns null on success, else a message. Never blocks for more than about a minute. */
+    static String start() {
         if (running) return null;
+        if (starting) return "Already starting, wait a moment.";
+        starting = true;
         try {
-            exec("logcat -c").waitFor();
-            lines.clear();
+            String id;
+            try {
+                id = run("id", 30000); // the root manager may be asking the user to allow it
+            } catch (Exception e) {
+                return "Root did not answer within 30 s. Open your root manager (Magisk or KernelSU), "
+                        + "allow this app (Samsung Camera Zoom) and try again. " + e;
+            }
+            if (!id.contains("uid=0")) return "Root was refused or unavailable: " + id.trim();
+            try {
+                run("logcat -c", 10000);
+            } catch (Exception ignored) {
+            }
+            synchronized (LogCollector.class) {
+                lines.clear();
+            }
             pids.clear();
             total = 0;
             refreshPids();
-            process = new ProcessBuilder("su", "-c", "logcat -b all -v threadtime")
-                    .redirectErrorStream(true).start();
-        } catch (Exception e) {
-            return "Could not start (is root granted to this app?): " + e;
-        }
-        running = true;
-        startedAt = System.currentTimeMillis();
-        Process p = process;
-        new Thread(() -> read(p), "zoommod-log").start();
-        new Thread(() -> {
-            while (running) {
-                try {
-                    Thread.sleep(3000);
-                    refreshPids();
-                } catch (Exception ignored) {
-                }
+            Process p;
+            try {
+                p = new ProcessBuilder("su", "-c", "logcat -b all -v threadtime")
+                        .redirectErrorStream(true).start();
+                p.getOutputStream().close();
+            } catch (Exception e) {
+                return "Could not start logcat: " + e;
             }
-        }, "zoommod-pids").start();
-        return null;
+            process = p;
+            startedAt = System.currentTimeMillis();
+            running = true;
+            new Thread(() -> read(p), "zoommod-log").start();
+            new Thread(() -> {
+                while (running) {
+                    try {
+                        Thread.sleep(3000);
+                        refreshPids();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "zoommod-pids").start();
+            return null;
+        } finally {
+            starting = false;
+        }
     }
 
-    private static Process exec(String command) throws Exception {
-        return new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+    /** Runs a command as root with a time limit and returns its output. */
+    private static String run(String command, long timeoutMs) throws Exception {
+        Process p = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+        p.getOutputStream().close(); // some su programs wait for input otherwise
+        if (!p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            p.destroyForcibly();
+            throw new java.util.concurrent.TimeoutException("timed out: " + command);
+        }
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            String l;
+            while ((l = r.readLine()) != null) out.append(l).append('\n');
+        }
+        return out.toString();
     }
 
     private static void refreshPids() {
         try {
-            Process p = exec("pidof " + CAMERA);
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String out = r.readLine();
-            p.waitFor();
-            if (out != null) {
-                for (String s : out.trim().split("\\s+")) if (s.matches("\\d+")) pids.add(s);
-            }
+            String out = run("pidof " + CAMERA, 5000).trim();
+            for (String s : out.split("\\s+")) if (s.matches("\\d+")) pids.add(s);
         } catch (Exception ignored) {
         }
     }
@@ -126,10 +158,10 @@ final class LogCollector {
     static String stopAndSave(Context c) {
         running = false;
         try {
-            exec("pkill -f '[l]ogcat -b all -v threadtime'").waitFor();
+            run("pkill -f '[l]ogcat -b all -v threadtime'", 5000);
         } catch (Exception ignored) {
         }
-        if (process != null) process.destroy();
+        if (process != null) process.destroyForcibly();
         String name = "ZoomMod-log-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
         try {
             ContentValues v = new ContentValues();
