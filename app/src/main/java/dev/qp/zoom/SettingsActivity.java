@@ -7,7 +7,11 @@ import android.os.Bundle;
 import android.view.View;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.AdapterView;
+import android.widget.Button;
+import android.widget.Toast;
 import android.widget.EditText;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
@@ -77,6 +81,7 @@ public class SettingsActivity extends Activity {
         });
         root.addView(box);
         toggle("Debug logging", "debug", false);
+        logButtons();
     }
 
     private void text(String s) {
@@ -106,6 +111,56 @@ public class SettingsActivity extends Activity {
             }
         });
         root.addView(spinner);
+    }
+
+    /** Records a root logcat while you take photos, then saves a .txt file to Downloads. */
+    private void logButtons() {
+        text("Debug log file for sending to the developer. Needs root: allow it when asked.\n"
+                + "1. Turn on Debug logging above and force stop Camera.\n"
+                + "2. Press Start, open Camera, take the photos you want checked (zoomed or not).\n"
+                + "3. Come back here and press Stop and save. The file goes to Downloads.");
+        TextView status = new TextView(this);
+        Button button = new Button(this);
+        root.addView(button);
+        root.addView(status);
+        Handler ui = new Handler(Looper.getMainLooper());
+        Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            if (LogCollector.isRunning()) {
+                status.setText("Recording... " + LogCollector.keptLines() + " lines kept");
+                ui.postDelayed(tick[0], 1000);
+            }
+        };
+        Runnable refresh = () -> button.setText(LogCollector.isRunning() ? "Stop and save log" : "Start log capture");
+        refresh.run();
+        if (LogCollector.isRunning()) tick[0].run();
+        button.setOnClickListener(v -> {
+            if (!LogCollector.isRunning()) {
+                button.setEnabled(false);
+                new Thread(() -> {
+                    String error = LogCollector.start();
+                    ui.post(() -> {
+                        button.setEnabled(true);
+                        status.setText(error == null ? "Recording..." : error);
+                        refresh.run();
+                        if (error == null) tick[0].run();
+                    });
+                }).start();
+            } else {
+                button.setEnabled(false);
+                status.setText("Saving...");
+                new Thread(() -> {
+                    String result = LogCollector.stopAndSave(this);
+                    ui.post(() -> {
+                        button.setEnabled(true);
+                        boolean failed = result.startsWith("Failed");
+                        status.setText(failed ? result : "Saved to Downloads: " + result);
+                        Toast.makeText(this, failed ? result : "Saved " + result, Toast.LENGTH_LONG).show();
+                        refresh.run();
+                    });
+                }).start();
+            }
+        });
     }
 
     private void choice(String title, String key, int def, String... labels) {

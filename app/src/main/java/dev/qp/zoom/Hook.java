@@ -61,7 +61,10 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private static void log(String message) {
-        if (debug) XposedBridge.log("ZoomMod: " + message);
+        if (debug) {
+            Log.i("ZoomMod", message);
+            XposedBridge.log("ZoomMod: " + message);
+        }
     }
 
     private static void loadSettings() {
