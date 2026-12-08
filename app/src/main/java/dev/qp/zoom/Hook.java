@@ -256,10 +256,33 @@ public class Hook implements IXposedHookLoadPackage {
         };
         XposedHelpers.findAndHookMethod(PKG + "engine.request.MakerPublicSettings", cl, "set",
                 "android.hardware.camera2.CaptureRequest$Key", Object.class, hook);
-        // Session keys go through the framework's maker interface instead.
+        // Settings applied when the camera session opens (e.g. adaptivePixelMode) come as one map.
         try {
-            XposedHelpers.findAndHookMethod("com.samsung.android.camera.core2.MakerInterface", cl, "Z",
-                    "android.hardware.camera2.CaptureRequest$Key", Object.class, hook);
+            XposedHelpers.findAndHookMethod("com.samsung.android.camera.core2.maker.MakerBase", cl, "t2",
+                    List.class, Map.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!(p.args[1] instanceof Map)) return;
+                    Map<Object, Object> changed = new java.util.LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : ((Map<?, ?>) p.args[1]).entrySet()) {
+                        Object value = e.getValue();
+                        try {
+                            String name = (String) XposedHelpers.callMethod(e.getKey(), "getName");
+                            String wanted = OVERRIDES.get(name);
+                            if (wanted != null && value != null) {
+                                Object now = convert(wanted, value);
+                                if (!now.equals(value)) {
+                                    report("session " + name + ": " + value + " -> " + now);
+                                    value = now;
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        changed.put(e.getKey(), value);
+                    }
+                    p.args[1] = changed;
+                }
+            });
         } catch (Throwable t) {
             report("session key hook not available: " + t);
         }
