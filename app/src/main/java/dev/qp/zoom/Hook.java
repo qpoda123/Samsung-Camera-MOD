@@ -76,6 +76,10 @@ public class Hook implements IXposedHookLoadPackage {
         debug = p.getBoolean("debug", false);
         srFix = p.getBoolean("srFix", false);
         OVERRIDES.clear();
+        for (String[] preset : SettingsActivity.PRESETS) {
+            int value = p.getInt(preset[0], -1);
+            if (value >= 0) OVERRIDES.put(preset[1], String.valueOf(value));
+        }
         for (String line : p.getString("overrides", "").split("\\n")) {
             int eq = line.indexOf('=');
             if (eq > 0 && !line.trim().startsWith("#")) {

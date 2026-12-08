@@ -22,6 +22,15 @@ import android.widget.TextView;
 
 public class SettingsActivity extends Activity {
     static final String PREFS = "zoom";
+    /** Ready-made camera settings: preference name, camera request key. Value -1 = leave stock. */
+    static final String[][] PRESETS = {
+            {"ov_adaptivePixel", "samsung.android.control.adaptivePixelMode"},
+            {"ov_liveHdr", "samsung.android.control.liveHdrMode"},
+            {"ov_edge", "samsung.android.edge.mode"},
+            {"ov_quality", "samsung.android.control.specialImageQualityPolicy"},
+            {"ov_night", "samsung.android.control.superNightShotMode"},
+            {"ov_lens", "samsung.android.control.lensDistortionCorrectionMode"},
+    };
     private static final float[] FACTORS = {1f, 1.5f, 2f, 3f};
     private static final String[] LABELS = {"Stock", "1.5x stock", "2x stock", "3x stock"};
 
@@ -57,7 +66,16 @@ public class SettingsActivity extends Activity {
         toggle("Super-resolution up to 100x, then upscale", "srFix", false);
         choice("Upscaling method", "upscaler", 1, "Bilinear (soft)", "Bicubic", "Lanczos (crisp)");
         choice("Extra sharpening", "sharpening", 1, "Off", "Low", "Medium", "High");
-        text("Experimental: change camera settings (one per line, key=value). Empty means stock.\n"
+        text("Camera settings to try (experimental). Stock leaves the app's own choice. "
+                + "Force stop Camera after each change and change one at a time.");
+        preset("Adaptive pixel mode (app uses 0 = on)", "ov_adaptivePixel", "Stock", "0 (on)", "1 (off)");
+        preset("Live HDR mode (app uses 2)", "ov_liveHdr", "Stock", "0", "1", "2");
+        preset("Edge / sharpening mode (app uses 0)", "ov_edge", "Stock", "0", "1", "2");
+        preset("Special image quality policy (app uses 2)", "ov_quality", "Stock", "0", "1", "2");
+        preset("Super night shot mode (app uses 1)", "ov_night", "Stock", "0", "1", "2");
+        preset("Lens distortion correction (app uses 0)", "ov_lens", "Stock", "0", "1");
+        text("Other camera settings, one per line as key=value. This overrides the choices above. "
+                + "Empty means none.\n"
                 + "Example: samsung.android.control.adaptivePixelMode=1\n"
                 + "Applies to every camera setting that uses that key, so a wrong value can break photos. "
                 + "Remove the line to undo.");
@@ -162,6 +180,26 @@ public class SettingsActivity extends Activity {
                 }).start();
             }
         });
+    }
+
+    /** First entry is Stock (saved as -1); the others save 0, 1, 2... */
+    private void preset(String title, String key, String... labels) {
+        text(title);
+        Spinner spinner = new Spinner(this);
+        spinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+        spinner.setSelection(Math.max(0, Math.min(labels.length - 1, prefs.getInt(key, -1) + 1)));
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt(key, pos - 1).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        root.addView(spinner);
     }
 
     private void choice(String title, String key, int def, String... labels) {

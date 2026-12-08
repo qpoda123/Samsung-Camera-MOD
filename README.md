@@ -20,8 +20,8 @@ is crop and upscaling: bigger, not more detailed.
   (not preview or video). Upscaling method and extra sharpening are the module's own processing,
   not Samsung settings, and add no detail beyond 100x.
 
-- Camera setting overrides (experimental, empty by default): lines of `key=value` for camera request
-  keys such as `samsung.android.control.adaptivePixelMode=1`. Changes are logged under `ZoomMod`.
+- Camera setting overrides (experimental, stock by default): selectors for a few known camera request
+  keys, plus a box of `key=value` lines for others, such as `samsung.android.control.adaptivePixelMode=1`. Changes are logged under `ZoomMod`.
   Which values do anything useful is untested.
 
 - Debug log file: Start and Stop buttons in the settings app record a root logcat (needs root),
