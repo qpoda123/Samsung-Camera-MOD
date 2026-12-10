@@ -27,6 +27,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static float factorHigh = 2f, factorLow = 2f;
     private static boolean topButton = true, bottomButton = true, debug;
     private static boolean srFix;
+    private static int horizon = -1; // HorizonLevelControl session key: -1 leave stock
     // Experimental: camera request key -> value, from the "overrides" setting.
     private static final Map<String, String> OVERRIDES = new HashMap<>();
     private static int upscaler = Upscaler.BICUBIC, sharpening = 1;
@@ -75,6 +76,7 @@ public class Hook implements IXposedHookLoadPackage {
         bottomButton = p.getBoolean("bottomButton", bottomButton);
         debug = p.getBoolean("debug", false);
         srFix = p.getBoolean("srFix", false);
+        horizon = p.getInt("ov_horizon", -1);
         OVERRIDES.clear();
         for (String[] preset : SettingsActivity.PRESETS) {
             int value = p.getInt(preset[0], -1);
@@ -206,7 +208,7 @@ public class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(t);
         }
-        if (!OVERRIDES.isEmpty()) {
+        if (!OVERRIDES.isEmpty() || horizon >= 0) {
             try {
                 hookOverrides(cl);
                 report("overrides: " + OVERRIDES);
@@ -284,11 +286,35 @@ public class Hook implements IXposedHookLoadPackage {
                         }
                         changed.put(e.getKey(), value);
                     }
+                    if (horizon >= 0) addHorizon(p.args[0], changed);
                     p.args[1] = changed;
                 }
             });
         } catch (Throwable t) {
             report("session key hook not available: " + t);
+        }
+    }
+
+    /** Adds the Qualcomm HorizonLevelControl session key if the camera lists it as available. */
+    private static void addHorizon(Object availableNames, Map<Object, Object> changed) {
+        try {
+            String found = null;
+            if (availableNames instanceof List) {
+                for (Object n : (List<?>) availableNames) {
+                    if (String.valueOf(n).endsWith("HorizonLevelControl")) found = String.valueOf(n);
+                }
+                report("available session keys: " + availableNames);
+            }
+            if (found == null) {
+                report("HorizonLevelControl is not in the available session keys");
+                return;
+            }
+            Object key = android.hardware.camera2.CaptureRequest.Key.class
+                    .getConstructor(String.class, Class.class).newInstance(found, Byte.class);
+            changed.put(key, (byte) horizon);
+            report("session " + found + " = " + horizon);
+        } catch (Throwable t) {
+            report("could not add HorizonLevelControl: " + t);
         }
     }
 

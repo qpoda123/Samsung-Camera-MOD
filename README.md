@@ -28,6 +28,9 @@ is crop and upscaling: bigger, not more detailed.
   keep the Camera app, camera service and crash lines, and save a `.txt` with device and settings
   info to Downloads.
 
+- Horizon level control (very experimental, off by default): sets the camera service's
+  `HorizonLevelControl` session key when Camera opens. Whether it does anything on this phone is unknown.
+
 ## Build
 GitHub Actions builds the `apk` artifact on push. Locally: JDK 17, Android SDK 35, Gradle 8.11.1,
 `gradle :app:assembleDebug`.

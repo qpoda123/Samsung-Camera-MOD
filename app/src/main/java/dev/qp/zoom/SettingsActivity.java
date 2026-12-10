@@ -74,6 +74,7 @@ public class SettingsActivity extends Activity {
         preset("Special image quality policy (app uses 2)", "ov_quality", "Stock", "0", "1", "2");
         preset("Super night shot mode (app uses 1)", "ov_night", "Stock", "0", "1", "2");
         preset("Lens distortion correction (app uses 0)", "ov_lens", "Stock", "0", "1");
+        preset("Horizon level control (HAL, video, very experimental)", "ov_horizon", "Stock", "0 (off)", "1 (on)");
         text("Other camera settings, one per line as key=value. This overrides the choices above. "
                 + "Empty means none.\n"
                 + "Example: samsung.android.control.adaptivePixelMode=1\n"
